@@ -971,8 +971,8 @@ export class QueryHandlers {
 
       this.dataAccess.validateFoundryState();
 
-      if (!data.name) {
-        throw new Error('name is required');
+      if (!data.name && !data.actor) {
+        throw new Error('name (new shop) or actor (existing shop) is required');
       }
 
       return await this.dataAccess.createPf2eShop(data);
