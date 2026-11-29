@@ -1,7 +1,7 @@
 import { MODULE_ID, ERROR_MESSAGES, TOKEN_DISPOSITIONS } from './constants.js';
 import { permissionManager } from './permissions.js';
 import { transactionManager } from './transaction-manager.js';
-import { applyCutInTemplate, type ApplyCutInTemplateInput } from './cut-ins.js';
+import { applyCutInTemplate, folderPath, type ApplyCutInTemplateInput } from './cut-ins.js';
 
 // The same five characters foundry.utils.escapeHTML replaces in v14, kept local because
 // that helper isn't confirmed in v13, this module's minimum.
@@ -3875,13 +3875,20 @@ export class FoundryDataAccess {
   /**
    * List all actors with basic information
    */
-  async listActors(): Promise<Array<{ id: string; name: string; type: string; img?: string }>> {
-    return game.actors.map(actor => ({
-      id: actor.id || '',
-      name: actor.name || '',
-      type: actor.type,
-      ...(actor.img ? { img: actor.img } : {}),
-    }));
+  async listActors(): Promise<
+    Array<{ id: string; name: string; type: string; img?: string; folder?: string }>
+  > {
+    return game.actors.map(actor => {
+      // Slash-separated path of the actor's sidebar folder, e.g. "Shops/Never Ending Market".
+      const folder = folderPath((actor as any).folder);
+      return {
+        id: actor.id || '',
+        name: actor.name || '',
+        type: actor.type,
+        ...(actor.img ? { img: actor.img } : {}),
+        ...(folder ? { folder } : {}),
+      };
+    });
   }
 
   /**
@@ -7200,7 +7207,9 @@ export class FoundryDataAccess {
    * drawn at random from the compendium index by level, rarity, type and traits.
    */
   async createPf2eShop(data: {
-    name: string;
+    name?: string;
+    /** Stock an existing loot actor (id or name) instead of creating a new shop. */
+    actor?: string;
     folder?: string;
     items?: Array<{ name: string; quantity?: number; pack?: string }>;
     random?: {
@@ -7332,7 +7341,9 @@ export class FoundryDataAccess {
     if (picks.length === 0) {
       return {
         success: false,
-        error: 'No matching items found; shop not created',
+        error: data.actor
+          ? 'No matching items found; nothing added'
+          : 'No matching items found; shop not created',
         notFound,
       };
     }
@@ -7349,21 +7360,45 @@ export class FoundryDataAccess {
       toCreate.push(obj);
     }
 
-    const folderId = data.folder ? await this.getOrCreateFolder(data.folder, 'Actor') : null;
-    const actor = await (Actor as any).create({
-      name: data.name,
-      type: 'loot',
-      folder: folderId,
-      system: { lootSheetType: 'Merchant' },
-    });
-    if (!actor) {
-      return { success: false, error: 'Failed to create Loot actor' };
+    let actor: any;
+    if (data.actor) {
+      // Add to an existing shop: keeps its portrait, token, ownership and current stock.
+      const wanted = data.actor.trim();
+      const matches = (game.actors as any).filter(
+        (a: any) =>
+          a.type === 'loot' && (a.id === wanted || a.name?.toLowerCase() === wanted.toLowerCase())
+      );
+      if (matches.length === 0) {
+        return { success: false, error: `No loot actor found matching "${data.actor}"` };
+      }
+      if (matches.length > 1) {
+        return {
+          success: false,
+          error: `"${data.actor}" matches ${matches.length} loot actors; use the actor id`,
+        };
+      }
+      actor = matches[0];
+    } else {
+      if (!data.name) {
+        return { success: false, error: 'Provide "name" for a new shop, or "actor" to stock one' };
+      }
+      const folderId = data.folder ? await this.getOrCreateFolder(data.folder, 'Actor') : null;
+      actor = await (Actor as any).create({
+        name: data.name,
+        type: 'loot',
+        folder: folderId,
+        system: { lootSheetType: 'Merchant' },
+      });
+      if (!actor) {
+        return { success: false, error: 'Failed to create Loot actor' };
+      }
     }
 
     const created = await actor.createEmbeddedDocuments('Item', toCreate);
 
     return {
       success: true,
+      ...(data.actor ? { addedToExisting: true } : {}),
       actorId: actor.id,
       actorName: actor.name,
       itemCount: created.length,

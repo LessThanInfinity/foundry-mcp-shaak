@@ -7,6 +7,9 @@
  * Shows whether this world is connected to the MCP server, whether it is the ACTIVE world
  * (the one Claude talks to) or on standby, and every world the server knows about, with a
  * button to make this world the active one.
+ *
+ * Built on ApplicationV2 (Foundry v13+, no jQuery) so it does not depend on the legacy
+ * Application classes that are being removed.
  */
 
 import { MODULE_ID } from './constants.js';
@@ -17,85 +20,82 @@ function bridge(): any {
 }
 
 /**
- * Defined lazily because `FormApplication` only exists once Foundry has loaded; the class is
- * created while settings are registered.
+ * Defined lazily because the Application classes only exist once Foundry has loaded; the
+ * class is created while settings are registered.
  */
 export function defineConnectionStatusApp(): any {
-  return class ConnectionStatusApp extends (FormApplication as any) {
+  const { ApplicationV2, HandlebarsApplicationMixin } = (foundry as any).applications.api;
+
+  async function run(app: any, action: () => Promise<void> | void): Promise<void> {
+    try {
+      await action();
+    } catch (error) {
+      ui.notifications?.warn(error instanceof Error ? error.message : String(error));
+    }
+    if (app.rendered) await app.render();
+  }
+
+  return class ConnectionStatusApp extends HandlebarsApplicationMixin(ApplicationV2) {
     private statusHook: number | null = null;
 
-    static get defaultOptions() {
-      return foundry.utils.mergeObject((FormApplication as any).defaultOptions, {
-        id: `${MODULE_ID}-connection-status`,
+    static DEFAULT_OPTIONS = {
+      id: `${MODULE_ID}-connection-status`,
+      classes: ['mcp-status-window'],
+      tag: 'div',
+      window: {
         title: 'Foundry MCP Bridge — Connection Status',
-        template: `modules/${MODULE_ID}/templates/connection-status.html`,
-        classes: ['mcp-status-window'],
-        width: 520,
-        height: 'auto',
+        icon: 'fas fa-plug',
         resizable: false,
-        closeOnSubmit: false,
-      } as any);
-    }
+      },
+      position: { width: 520, height: 'auto' },
+      actions: {
+        refresh(this: any) {
+          return run(this, () => undefined);
+        },
+        connect(this: any) {
+          return run(this, () => bridge().start());
+        },
+        disconnect(this: any) {
+          return run(this, () => bridge().stop());
+        },
+        makeActive(this: any) {
+          return run(this, () => {
+            bridge().requestSelectWorld();
+            ui.notifications?.info('Asked the MCP server to make this world the active one.');
+          });
+        },
+        copy(this: any) {
+          return run(this, async () => {
+            await navigator.clipboard.writeText(formatDiagnostics(bridge().getStatusViewModel()));
+            ui.notifications?.info('Connection details copied to the clipboard.');
+          });
+        },
+      },
+    };
 
-    getData(): any {
+    static PARTS = {
+      body: { template: `modules/${MODULE_ID}/templates/connection-status.html` },
+    };
+
+    async _prepareContext(): Promise<any> {
       const vm = bridge().getStatusViewModel();
       return { ...vm, hasWorlds: vm.worlds.length > 0 };
     }
 
-    activateListeners(html: JQuery): void {
-      super.activateListeners(html);
-      html.find('[data-action]').on('click', (event: JQuery.ClickEvent) => {
-        event.preventDefault();
-        void this.runAction(String(event.currentTarget.dataset.action));
-      });
-
-      // Re-render whenever the connection or the server's status changes.
+    /** Re-render whenever the connection or the server's status changes. */
+    _onFirstRender(): void {
       if (this.statusHook === null) {
         this.statusHook = (Hooks as any).on(STATUS_CHANGED_HOOK, () => {
-          if ((this as any).rendered) void this.render(false);
+          if ((this as any).rendered) void (this as any).render();
         });
       }
     }
 
-    async close(options?: any): Promise<void> {
+    _onClose(): void {
       if (this.statusHook !== null) {
         (Hooks as any).off(STATUS_CHANGED_HOOK, this.statusHook);
         this.statusHook = null;
       }
-      return super.close(options);
-    }
-
-    async _updateObject(): Promise<void> {
-      // Nothing to save; the panel only has buttons.
-    }
-
-    private async runAction(action: string): Promise<void> {
-      const b = bridge();
-      try {
-        switch (action) {
-          case 'refresh':
-            await this.render(false);
-            break;
-          case 'connect':
-            await b.start();
-            break;
-          case 'disconnect':
-            await b.stop();
-            break;
-          case 'make-active':
-            b.requestSelectWorld();
-            ui.notifications?.info('Asked the MCP server to make this world the active one.');
-            break;
-          case 'copy': {
-            await navigator.clipboard.writeText(formatDiagnostics(b.getStatusViewModel()));
-            ui.notifications?.info('Connection details copied to the clipboard.');
-            break;
-          }
-        }
-      } catch (error) {
-        ui.notifications?.warn(error instanceof Error ? error.message : String(error));
-      }
-      if ((this as any).rendered) await this.render(false);
     }
   };
 }

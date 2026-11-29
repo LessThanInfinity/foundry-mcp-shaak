@@ -214,7 +214,7 @@ function clone<T>(v: T): T {
   return foundry.utils.deepClone(v);
 }
 
-function folderPath(folder: any): string | null {
+export function folderPath(folder: any): string | null {
   const parts: string[] = [];
   for (let f = folder, guard = 0; f && guard < 20; f = f.folder, guard++) parts.unshift(f.name);
   return parts.length ? parts.join('/') : null;

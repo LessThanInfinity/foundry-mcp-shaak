@@ -358,7 +358,7 @@ class FoundryMCPBridge {
       const App = defineConnectionStatusApp();
       this.statusApp = new App();
     }
-    void this.statusApp.render(true);
+    void this.statusApp.render({ force: true });
   }
 
   /** Everything the Connection Status panel shows, ready to render. */

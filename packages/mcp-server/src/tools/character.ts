@@ -97,13 +97,25 @@ export class CharacterTools {
       },
       {
         name: 'list-characters',
-        description: 'List all available characters with basic information',
+        description:
+          'List all available characters (actors) with basic information, including the sidebar ' +
+          'folder each one is in. Optionally filter by type and/or folder. The result also ' +
+          'summarises folders (path and actor count) so you can see how the Actors sidebar is ' +
+          'organised. Folder info needs a recent Foundry MCP Bridge module; an older module ' +
+          'returns actors without folders.',
         inputSchema: {
           type: 'object',
           properties: {
             type: {
               type: 'string',
               description: 'Optional filter by character type (e.g., "character", "npc")',
+            },
+            folder: {
+              type: 'string',
+              description:
+                'Optional filter by Actors-sidebar folder: a folder name or full path ' +
+                '(e.g. "Never Ending Market" or "Shops/Never Ending Market"). Includes ' +
+                'sub-folders. Case-insensitive.',
             },
           },
         },
@@ -416,16 +428,41 @@ export class CharacterTools {
   async handleListCharacters(args: any): Promise<any> {
     const schema = z.object({
       type: z.string().optional(),
+      folder: z.string().optional(),
     });
 
-    const { type } = schema.parse(args);
+    const { type, folder } = schema.parse(args);
 
-    this.logger.info('Listing characters', { type });
+    this.logger.info('Listing characters', { type, folder });
 
     try {
-      const actors = await this.foundryClient.query('foundry-mcp-bridge.listActors', { type });
+      const all: any[] = await this.foundryClient.query('foundry-mcp-bridge.listActors', { type });
+
+      // Older bridge modules do not report folders at all.
+      const folderAware = all.some(a => typeof a.folder === 'string');
+      if (folder && !folderAware) {
+        throw new Error(
+          'The connected Foundry module does not report actor folders. Update the Foundry MCP ' +
+            'Bridge module in that world, then try again.'
+        );
+      }
+
+      const actors = folder ? all.filter(a => folderMatches(a.folder, folder)) : all;
+
+      // Folder summary, from the actors that matched (empty folders are not listed).
+      const counts = new Map<string, number>();
+      for (const a of actors) {
+        if (typeof a.folder === 'string') counts.set(a.folder, (counts.get(a.folder) ?? 0) + 1);
+      }
+      const folders = [...counts.entries()]
+        .sort(([x], [y]) => x.localeCompare(y))
+        .map(([path, count]) => ({ path, count }));
 
       this.logger.debug('Successfully retrieved character list', { count: actors.length });
+
+      const filters = [type ? `type: ${type}` : null, folder ? `folder: ${folder}` : null].filter(
+        Boolean
+      );
 
       // Format the response for Claude
       return {
@@ -434,9 +471,11 @@ export class CharacterTools {
           name: actor.name,
           type: actor.type,
           hasImage: !!actor.img,
+          ...(typeof actor.folder === 'string' ? { folder: actor.folder } : {}),
         })),
         total: actors.length,
-        filtered: type ? `Filtered by type: ${type}` : 'All characters',
+        filtered: filters.length ? `Filtered by ${filters.join(', ')}` : 'All characters',
+        ...(folderAware ? { folders } : {}),
       };
     } catch (error) {
       this.logger.error('Failed to list characters', error);
@@ -1143,4 +1182,18 @@ export class CharacterTools {
     }
     return `${text.substring(0, maxLength - 3)}...`;
   }
+}
+
+/** True when an actor's folder path is the wanted folder or sits inside it (case-insensitive). */
+export function folderMatches(actorFolder: unknown, wanted: string): boolean {
+  if (typeof actorFolder !== 'string') return false;
+  const path = actorFolder.toLowerCase();
+  const query = wanted.trim().toLowerCase();
+  const segments = path.split('/');
+  return (
+    path === query ||
+    path.startsWith(`${query}/`) ||
+    // a bare folder name matches that folder wherever it sits, and everything under it
+    (!query.includes('/') && segments.includes(query))
+  );
 }

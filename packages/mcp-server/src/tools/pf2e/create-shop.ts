@@ -44,7 +44,8 @@ const randomSchema = z
 
 const createShopSchema = z
   .object({
-    name: z.string().min(1),
+    name: z.string().min(1).optional(),
+    actor: z.string().min(1).optional(),
     folder: z.string().min(1).optional(),
     items: z.array(itemSchema).optional(),
     random: randomSchema.optional(),
@@ -52,6 +53,12 @@ const createShopSchema = z
   .strict()
   .refine(d => (d.items && d.items.length > 0) || d.random, {
     message: 'Provide "items", "random", or both',
+  })
+  .refine(d => d.name || d.actor, {
+    message: 'Provide "name" (new shop) or "actor" (an existing shop to add stock to)',
+  })
+  .refine(d => !(d.name && d.actor), {
+    message: 'Provide either "name" or "actor", not both',
   });
 
 /**
@@ -79,13 +86,21 @@ export class PF2eCreateShopTools {
           'consumable, treasure, backpack), and/or use "random" to draw a number of distinct items ' +
           'filtered by level range, rarity, item type and traits (e.g. a level 3-6 alchemist with ' +
           'traits ["alchemical"]). Names not found are reported back, not invented. USE THIS for ' +
-          'merchants and stores; for a generic actor use manage-actors.',
+          'merchants and stores; for a generic actor use manage-actors. To ADD stock to a shop ' +
+          'that already exists (keeping its portrait, token and current items) pass "actor" ' +
+          '(loot actor id or name) instead of "name". Adding to an existing shop needs a recent ' +
+          'Foundry MCP Bridge module.',
         inputSchema: {
           type: 'object',
           properties: {
             name: {
               type: 'string',
               description: 'Shop name, used as the Loot actor name (e.g. "Grimbo\'s Potions").',
+            },
+            actor: {
+              type: 'string',
+              description:
+                'Instead of "name": id or name of an existing loot actor to add the items to.',
             },
             folder: {
               type: 'string',
@@ -144,7 +159,7 @@ export class PF2eCreateShopTools {
               additionalProperties: false,
             },
           },
-          required: ['name'],
+          required: [],
         },
       },
     ];
@@ -160,7 +175,8 @@ export class PF2eCreateShopTools {
     }
 
     this.logger.info('Creating PF2e shop', {
-      name: parsed.data.name,
+      name: parsed.data.name ?? null,
+      actor: parsed.data.actor ?? null,
       items: parsed.data.items?.length ?? 0,
       random: parsed.data.random?.count ?? 0,
     });

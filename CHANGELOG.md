@@ -10,6 +10,14 @@
 
 - **Apply-cut-in macro** — `packages/foundry-module/macros/apply-cut-in.js` gives one actor the same crit animation from inside Foundry, with `ACTOR`, `STYLE`, `COLOR` and other settings as constants at the top. The module now exposes `game.modules.get('foundry-mcp-bridge').api` (`applyCutIn`, `openStatus`) for macros.
 
+- **Actor folders in `list-characters`** — every actor now comes back with its sidebar folder path (for example `Shops/Never Ending Market`), the result includes a folder summary with counts, and a new `folder` filter takes a folder name or path (sub-folders included). Needs the updated bridge module; an older module returns actors without folders and the tool says so.
+
+- **`pf2e-create-shop` can stock an existing shop** — pass `actor` (a loot actor's id or name) instead of `name` to add items, named or drawn at random, to a shop that already exists. Items are copied in full from the PF2e compendium and the shop keeps its portrait, token, ownership and current stock. Needs the updated bridge module.
+
+### Changes
+
+- **Foundry v14 readiness** — the Connection Status panel and the Enhanced Creature Index and Map Generation settings windows were rewritten on `ApplicationV2`, with no `FormApplication` or jQuery, so they work on Foundry v13 and v14.
+
 ## v0.8.6 (2026-11-04)
 
 ### New Features
