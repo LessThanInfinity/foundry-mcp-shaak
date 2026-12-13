@@ -83,6 +83,39 @@ describe('manage-flags', () => {
   });
 });
 
+describe('manage-macros', () => {
+  it('routes create to the manageMacros query', async () => {
+    const { tools, query } = makeTools();
+
+    await tools.handleManageMacros({
+      action: 'create',
+      name: "Roku's Replay",
+      command: 'ui.notifications.info("hi");',
+      folder: 'Roku Techniques',
+    });
+
+    expect(query).toHaveBeenCalledWith('foundry-mcp-bridge.manageMacros', {
+      action: 'create',
+      name: "Roku's Replay",
+      command: 'ui.notifications.info("hi");',
+      folder: 'Roku Techniques',
+    });
+  });
+
+  it('requires name and command for create, identifier for get and update', async () => {
+    const { tools, query } = makeTools();
+
+    const noCommand = await tools.handleManageMacros({ action: 'create', name: 'x' });
+    const getNoId = await tools.handleManageMacros({ action: 'get' });
+    const updateNoId = await tools.handleManageMacros({ action: 'update', command: 'x' });
+
+    expect(noCommand.success).toBe(false);
+    expect(getNoId.success).toBe(false);
+    expect(updateNoId.success).toBe(false);
+    expect(query).not.toHaveBeenCalled();
+  });
+});
+
 describe('manage-module-settings', () => {
   it('routes list without a key', async () => {
     const { tools, query } = makeTools();

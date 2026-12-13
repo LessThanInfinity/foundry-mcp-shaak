@@ -108,6 +108,7 @@ export class QueryHandlers {
     // Generic module data: document flags and module settings
     CONFIG.queries[`${modulePrefix}.duplicateActor`] = this.handleDuplicateActor.bind(this);
     CONFIG.queries[`${modulePrefix}.manageFlags`] = this.handleManageFlags.bind(this);
+    CONFIG.queries[`${modulePrefix}.manageMacros`] = this.handleManageMacros.bind(this);
     CONFIG.queries[`${modulePrefix}.manageModuleSettings`] =
       this.handleManageModuleSettings.bind(this);
     CONFIG.queries[`${modulePrefix}.applyCutInTemplate`] = this.handleApplyCutInTemplate.bind(this);
@@ -1029,6 +1030,27 @@ export class QueryHandlers {
     } catch (error) {
       throw new Error(
         `Failed to manage flags: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  /**
+   * Create, list, read or update world macros. GM-only.
+   */
+  async handleManageMacros(data: any): Promise<any> {
+    try {
+      // SECURITY: Silent GM validation
+      const gmCheck = this.validateGMAccess();
+      if (!gmCheck.allowed) {
+        return { error: 'Access denied', success: false };
+      }
+
+      this.dataAccess.validateFoundryState();
+
+      return await this.dataAccess.manageMacros(data);
+    } catch (error) {
+      throw new Error(
+        `Failed to manage macros: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
     }
   }

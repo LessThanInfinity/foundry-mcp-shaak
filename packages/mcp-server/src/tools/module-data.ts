@@ -54,6 +54,28 @@ const manageSettingsSchema = z
     message: '"value" is required for set',
   });
 
+const manageMacrosSchema = z
+  .object({
+    action: z.enum(['list', 'get', 'create', 'update']),
+    identifier: z.string().min(1).optional(),
+    name: z.string().min(1).optional(),
+    command: z.string().optional(),
+    type: z.enum(['script', 'chat']).optional(),
+    img: z.string().optional(),
+    folder: z.string().optional(),
+    nameFilter: z.string().optional(),
+  })
+  .strict()
+  .refine(d => d.action !== 'get' || d.identifier, {
+    message: '"identifier" is required for get',
+  })
+  .refine(d => d.action !== 'update' || d.identifier, {
+    message: '"identifier" is required for update',
+  })
+  .refine(d => d.action !== 'create' || (d.name && d.command !== undefined), {
+    message: '"name" and "command" are required for create',
+  });
+
 export class ModuleDataTools {
   private foundryClient: FoundryClient;
   private logger: Logger;
@@ -132,7 +154,58 @@ export class ModuleDataTools {
           required: ['action', 'scope'],
         },
       },
+      {
+        name: 'manage-macros',
+        description:
+          'Create, list, read or update world Macros (the Macros directory / hotbar). Script ' +
+          'macros run JavaScript inside Foundry when executed, e.g. to open a dialog from an ' +
+          'item description via a @UUID[Macro.<id>]{label} link.\n' +
+          '- "list": macros, optionally filtered by "nameFilter". Read-only.\n' +
+          '- "get": one macro (by id or exact name) including its command. Read-only.\n' +
+          '- "create": new macro from "name" + "command" (type "script" by default, or "chat"), ' +
+          'optional "img" and "folder" (created if absent). Returns id and uuid. GM-only, needs ' +
+          'Allow Write Operations.\n' +
+          '- "update": change name/command/img/type/folder of an existing macro. GM-only, needs ' +
+          'Allow Write Operations.\n' +
+          'There is no delete action; remove macros in Foundry.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            action: { type: 'string', enum: ['list', 'get', 'create', 'update'] },
+            identifier: {
+              type: 'string',
+              description: 'For get/update: macro id or exact name.',
+            },
+            name: { type: 'string', description: 'Macro name (create, or rename on update).' },
+            command: {
+              type: 'string',
+              description: 'The macro body: JavaScript for script macros, text for chat macros.',
+            },
+            type: { type: 'string', enum: ['script', 'chat'] },
+            img: { type: 'string', description: 'Icon path.' },
+            folder: { type: 'string', description: 'Macro folder name or id (created if absent).' },
+            nameFilter: { type: 'string', description: 'For list: name substring filter.' },
+          },
+          required: ['action'],
+        },
+      },
     ];
+  }
+
+  async handleManageMacros(args: unknown) {
+    const parsed = manageMacrosSchema.safeParse(args);
+    if (!parsed.success) return invalidArgs(parsed.error);
+
+    this.logger.info('Managing macros', {
+      action: parsed.data.action,
+      target: parsed.data.identifier ?? parsed.data.name,
+    });
+    try {
+      return await this.foundryClient.query('foundry-mcp-bridge.manageMacros', parsed.data);
+    } catch (error) {
+      this.logger.error('Failed to manage macros', error);
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+    }
   }
 
   async handleManageFlags(args: unknown) {

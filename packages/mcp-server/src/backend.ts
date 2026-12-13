@@ -1869,6 +1869,11 @@ async function startBackend(): Promise<void> {
 
         break;
 
+      case 'manage-macros':
+        result = await moduleDataTools.handleManageMacros(args);
+
+        break;
+
       case 'apply-cut-in-template':
         result = await cutInTools.handleApplyCutInTemplate(args);
 

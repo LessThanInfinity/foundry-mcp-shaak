@@ -7040,6 +7040,114 @@ export class FoundryDataAccess {
   }
 
   /**
+   * Create, list, read and update world Macro documents (Macros directory).
+   * Script macros run arbitrary JavaScript when executed, so writes need
+   * Allow Write Operations; reads are GM-only like the other world tools.
+   */
+  async manageMacros(data: {
+    action: 'list' | 'get' | 'create' | 'update';
+    identifier?: string;
+    name?: string;
+    command?: string;
+    type?: 'script' | 'chat';
+    img?: string;
+    folder?: string;
+    nameFilter?: string;
+  }): Promise<any> {
+    this.validateFoundryState();
+
+    const macros: any = (game as any).macros;
+    const summarize = (m: any) => ({
+      id: m.id,
+      uuid: m.uuid,
+      name: m.name,
+      type: m.type,
+      folderName: m.folder?.name ?? null,
+    });
+
+    const resolveMacro = (identifier: string): any => {
+      const byId = macros.get(identifier);
+      if (byId) return byId;
+      const lowered = identifier.toLowerCase();
+      const matches = macros.filter((m: any) => (m.name ?? '').toLowerCase() === lowered);
+      if (matches.length > 1) {
+        throw new Error(
+          `Multiple macros are named "${identifier}". Pass an id instead: ` +
+            matches.map((m: any) => m.id).join(', ')
+        );
+      }
+      return matches[0] ?? null;
+    };
+
+    if (data.action === 'list') {
+      const needle = data.nameFilter?.toLowerCase();
+      const found = macros.filter(
+        (m: any) => !needle || (m.name ?? '').toLowerCase().includes(needle)
+      );
+      return { success: true, macros: found.map(summarize), total: found.length };
+    }
+
+    if (data.action === 'get') {
+      if (!data.identifier) throw new Error('identifier is required for "get"');
+      const macro = resolveMacro(data.identifier);
+      if (!macro) throw new Error(`Macro not found: ${data.identifier}`);
+      return { success: true, ...summarize(macro), img: macro.img, command: macro.command };
+    }
+
+    const permissionCheck = permissionManager.checkWritePermission('modifyWorld');
+    if (!permissionCheck.allowed) {
+      throw new Error(`${ERROR_MESSAGES.ACCESS_DENIED}: ${permissionCheck.reason}`);
+    }
+    permissionManager.auditPermissionCheck('modifyWorld', permissionCheck, {
+      action: `macro-${data.action}`,
+      name: data.name,
+      identifier: data.identifier,
+    });
+
+    let folderId: string | undefined;
+    if (data.folder && data.folder.trim().length > 0) {
+      const wanted = data.folder.trim();
+      let folderDoc =
+        (game as any).folders?.find(
+          (f: any) => f.type === 'Macro' && (f.name === wanted || f.id === wanted)
+        ) ?? null;
+      if (!folderDoc) {
+        folderDoc = await (Folder as any).create({ name: wanted, type: 'Macro', parent: null });
+      }
+      folderId = folderDoc.id;
+    }
+
+    if (data.action === 'create') {
+      if (!data.name || !data.name.trim()) throw new Error('name is required for "create"');
+      if (typeof data.command !== 'string') throw new Error('command is required for "create"');
+      const doc: Record<string, any> = {
+        name: data.name,
+        type: data.type ?? 'script',
+        scope: 'global',
+        command: data.command,
+      };
+      if (data.img) doc.img = data.img;
+      if (folderId) doc.folder = folderId;
+      const created = await (Macro as any).create(doc);
+      return { success: true, ...summarize(created) };
+    }
+
+    // update
+    if (!data.identifier) throw new Error('identifier is required for "update"');
+    const macro = resolveMacro(data.identifier);
+    if (!macro) throw new Error(`Macro not found: ${data.identifier}`);
+    const patch: Record<string, any> = {};
+    if (data.name !== undefined) patch.name = data.name;
+    if (data.command !== undefined) patch.command = data.command;
+    if (data.img !== undefined) patch.img = data.img;
+    if (data.type !== undefined) patch.type = data.type;
+    if (folderId) patch.folder = folderId;
+    if (Object.keys(patch).length === 0) throw new Error('Nothing to update');
+    await macro.update(patch);
+    return { success: true, ...summarize(macro) };
+  }
+
+  /**
    * Read or write module flags (flags.<scope>.<key>) on any document, addressed by
    * UUID or, for actors, by name/id. Writes need Allow Write Operations; the
    * "core" scope is refused.
