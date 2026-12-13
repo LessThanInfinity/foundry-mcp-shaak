@@ -1,11 +1,11 @@
-// Roku's Replay menu. Create a Script macro in Foundry with this body.
-// Select Aji's token (or run as the GM with Aji selected), then run it.
+// Roku's Replay menu (script macro).
+// Acts as the selected token's actor, or Aji Sakusen if nothing is selected.
 // Lists one- and two-action class/general/skill feats and actions on the other
 // party members that Replay could copy. Clicking one posts it to chat.
 // ("Since last round" filtering is intentionally not implemented yet.)
 
 (async () => {
-  const user = canvas.tokens.controlled[0]?.actor ?? game.user.character;
+  const user = canvas.tokens.controlled[0]?.actor ?? game.actors.getName('Aji Sakusen');
   if (!user) return ui.notifications.warn("Select Aji's token first.");
 
   const BLOCKED_TRAITS = new Set([
@@ -44,7 +44,7 @@
     a => a.type === 'character' && a.hasPlayerOwner && a.id !== user.id
   );
   let html =
-    '<form><p>Choose an ability to replay (uses your modifiers, ignores its frequency once).</p>';
+    '<p>Choose an ability to replay (uses your modifiers, ignores its frequency once).</p>';
   const lookup = {};
   for (const ally of allies) {
     const items = ally.items.filter(eligible).sort((a, b) => a.name.localeCompare(b.name));
@@ -58,25 +58,25 @@
     }
     html += '</div>';
   }
-  html += '</form>';
+  if (!Object.keys(lookup).length) html += '<p><em>No eligible abilities found.</em></p>';
 
-  const dlg = new Dialog(
-    {
-      title: "Roku's Replay",
-      content: `<div style="max-height:450px;overflow:auto">${html}</div>`,
-      buttons: { close: { label: 'Close' } },
-      render: el =>
-        el.find('button[data-key]').on('click', async ev => {
-          const it = lookup[ev.currentTarget.dataset.key];
+  new foundry.applications.api.DialogV2({
+    window: { title: "Roku's Replay" },
+    position: { width: 380 },
+    content: `<div style="max-height:450px;overflow:auto">${html}</div>`,
+    buttons: [{ action: 'close', label: 'Close', default: true }],
+    render: (event, dialog) => {
+      dialog.element.querySelectorAll('button[data-key]').forEach(btn =>
+        btn.addEventListener('click', async ev => {
+          const it = lookup[btn.dataset.key];
           await it.toMessage(ev, { create: true });
           ChatMessage.create({
             speaker: ChatMessage.getSpeaker({ actor: user }),
             content: `<p><strong>${user.name}</strong> replays <strong>${it.name}</strong> with Roku's Replay.</p>`,
           });
-          dlg.close();
-        }),
+          dialog.close();
+        })
+      );
     },
-    { width: 380 }
-  );
-  dlg.render(true);
+  }).render({ force: true });
 })();
