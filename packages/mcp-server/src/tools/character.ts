@@ -585,9 +585,27 @@ export class CharacterTools {
   }
 
   async handleCreateItemFolders(args: any): Promise<any> {
+    // Some MCP clients keep an older tool definition and send unknown array
+    // params as a JSON string, so accept that (or a newline-separated list).
+    const coerceList = (value: unknown): unknown => {
+      if (typeof value !== 'string') return value;
+      const text = value.trim();
+      if (text.startsWith('[')) {
+        try {
+          return JSON.parse(text);
+        } catch {
+          return value;
+        }
+      }
+      return text.split(/\r?\n/).filter(line => line.trim().length > 0);
+    };
+
     const { folders } = z
       .object({
-        folders: z.array(z.string().trim().min(1)).min(1, 'At least one folder is required'),
+        folders: z.preprocess(
+          coerceList,
+          z.array(z.string().trim().min(1)).min(1, 'At least one folder is required')
+        ),
       })
       .parse(args);
 
