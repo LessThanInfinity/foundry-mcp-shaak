@@ -161,6 +161,7 @@ export class CharacterTools {
           '- "list": List world-level Items with optional type/folder/name filters. Returns names and ids only.\n' +
           '- "get": Read one world-level Item in full (description, system data, rules) by itemIdentifier (id or exact name). GM-only.\n' +
           '- "update": Update existing world-level Items by ID. GM-only.\n' +
+          '- "create-folders": Create Item sidebar folders from "folders", each a name or a nested "Parent/Child/Grandchild" path (missing levels are created). GM-only.\n' +
           '- "add-to-actor": Create and attach Items directly to an existing actor. GM-only.\n' +
           '- "remove-from-actor": Delete Items already on an actor, identified by itemIds and/or itemNames (optionally constrained by type). GM-only.\n' +
           '- "describe": Returns system-specific enum/schema reference for all item field values. ' +
@@ -177,6 +178,7 @@ export class CharacterTools {
                 'list',
                 'get',
                 'update',
+                'create-folders',
                 'add-to-actor',
                 'remove-from-actor',
                 'describe',
@@ -231,7 +233,8 @@ export class CharacterTools {
                   },
                   folder: {
                     type: 'string',
-                    description: 'Move item into this folder (name or ID). Created if absent.',
+                    description:
+                      'Move item into this folder (name, ID, or nested "Parent/Child" path). Created if absent.',
                   },
                 },
                 required: ['id'],
@@ -240,7 +243,13 @@ export class CharacterTools {
             folder: {
               type: 'string',
               description:
-                'For "create": folder name/ID to place items in (created if absent). For "list": filter to items inside this folder.',
+                'For "create": folder name/ID or nested "Parent/Child" path to place items in (created if absent). For "list": filter to items inside this folder.',
+            },
+            folders: {
+              type: 'array',
+              items: { type: 'string' },
+              description:
+                'Required for "create-folders". Folder names or nested "Parent/Child/Grandchild" paths; missing levels are created.',
             },
             type: {
               type: 'string',
@@ -575,6 +584,25 @@ export class CharacterTools {
     }
   }
 
+  async handleCreateItemFolders(args: any): Promise<any> {
+    const { folders } = z
+      .object({
+        folders: z.array(z.string().trim().min(1)).min(1, 'At least one folder is required'),
+      })
+      .parse(args);
+
+    this.logger.info('Creating item folders', { count: folders.length });
+
+    try {
+      return await this.foundryClient.query('foundry-mcp-bridge.createItemFolders', { folders });
+    } catch (error) {
+      this.logger.error('Failed to create item folders', error);
+      throw new Error(
+        `Failed to create item folders: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
   async handleUpdateWorldItems(args: any): Promise<any> {
     const updateEntrySchema = z.object({
       id: z.string().min(1, 'Item id cannot be empty'),
@@ -717,6 +745,7 @@ export class CharacterTools {
           'list',
           'get',
           'update',
+          'create-folders',
           'add-to-actor',
           'remove-from-actor',
           'describe',
@@ -733,6 +762,8 @@ export class CharacterTools {
         return this.handleGetWorldItem(args);
       case 'update':
         return this.handleUpdateWorldItems(args);
+      case 'create-folders':
+        return this.handleCreateItemFolders(args);
       case 'add-to-actor':
         return this.handleAddActorItems(args);
       case 'remove-from-actor':

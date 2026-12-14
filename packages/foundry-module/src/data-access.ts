@@ -5214,6 +5214,75 @@ export class FoundryDataAccess {
   }
 
   /**
+   * Resolve an Item folder by name, id, or a "Parent/Child/Grandchild" path,
+   * creating whatever is missing. A plain name (no "/") keeps the original
+   * behaviour: match any existing folder by name or id, else create a
+   * top-level folder. A path walks (and creates) nested folders.
+   */
+  private async resolveItemFolder(spec: string): Promise<any> {
+    const folders = (game as any).folders;
+    const trimmed = spec.trim();
+    const segments = trimmed
+      .split('/')
+      .map(seg => seg.trim())
+      .filter(seg => seg.length > 0);
+
+    if (segments.length <= 1) {
+      const existing =
+        folders?.find((f: any) => f.type === 'Item' && (f.name === trimmed || f.id === trimmed)) ??
+        null;
+      if (existing) return existing;
+      return await (Folder as any).create({ name: trimmed, type: 'Item', parent: null });
+    }
+
+    let parentId: string | null = null;
+    let current: any = null;
+    for (const segment of segments) {
+      current =
+        folders?.find(
+          (f: any) => f.type === 'Item' && f.name === segment && (f.folder?.id ?? null) === parentId
+        ) ?? null;
+      if (!current) {
+        current = await (Folder as any).create({
+          name: segment,
+          type: 'Item',
+          folder: parentId,
+        });
+      }
+      parentId = current.id;
+    }
+    return current;
+  }
+
+  /**
+   * Create (if missing) one or more Item folders given as names or
+   * "Parent/Child" paths. Returns each folder's id and full path.
+   */
+  async createItemFolders(params: {
+    folders: string[];
+  }): Promise<{ folders: Array<{ path: string; id: string; created: boolean }> }> {
+    this.validateFoundryState();
+
+    if (!Array.isArray(params.folders) || params.folders.length === 0) {
+      throw new Error('folders array is required and must contain at least one entry');
+    }
+
+    const result: Array<{ path: string; id: string; created: boolean }> = [];
+    for (const spec of params.folders) {
+      if (typeof spec !== 'string' || spec.trim().length === 0) {
+        throw new Error('each folder must be a non-empty string');
+      }
+      const before = (game as any).folders?.size ?? 0;
+      const folderDoc = await this.resolveItemFolder(spec);
+      const after = (game as any).folders?.size ?? 0;
+      result.push({ path: spec.trim(), id: folderDoc.id, created: after > before });
+    }
+
+    this.auditLog('createItemFolders', { count: params.folders.length }, 'success');
+    return { folders: result };
+  }
+
+  /**
    * List world-level Item documents from the Items sidebar.
    * Optionally filters by type, folder (name or id), or a case-insensitive name substring.
    */
@@ -5383,18 +5452,7 @@ export class FoundryDataAccess {
 
     const resolveFolderId = async (folder: string): Promise<string> => {
       if (folderCache.has(folder)) return folderCache.get(folder)!;
-      const folderTrimmed = folder.trim();
-      let folderDoc =
-        (game as any).folders?.find(
-          (f: any) => f.type === 'Item' && (f.name === folderTrimmed || f.id === folderTrimmed)
-        ) ?? null;
-      if (!folderDoc) {
-        folderDoc = await (Folder as any).create({
-          name: folderTrimmed,
-          type: 'Item',
-          parent: null,
-        });
-      }
+      const folderDoc = await this.resolveItemFolder(folder);
       folderCache.set(folder, folderDoc.id);
       return folderDoc.id;
     };
@@ -5501,22 +5559,10 @@ export class FoundryDataAccess {
       return doc;
     });
 
-    // Resolve or create the target folder
+    // Resolve or create the target folder (name, id, or "Parent/Child" path)
     let folderDoc: any = null;
     if (folder && folder.trim().length > 0) {
-      const folderTrimmed = folder.trim();
-      folderDoc =
-        (game as any).folders?.find(
-          (f: any) => f.type === 'Item' && (f.name === folderTrimmed || f.id === folderTrimmed)
-        ) ?? null;
-
-      if (!folderDoc) {
-        folderDoc = await (Folder as any).create({
-          name: folderTrimmed,
-          type: 'Item',
-          parent: null,
-        });
-      }
+      folderDoc = await this.resolveItemFolder(folder);
 
       for (const doc of payload) {
         doc.folder = folderDoc.id;

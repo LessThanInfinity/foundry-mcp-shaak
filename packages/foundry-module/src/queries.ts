@@ -109,6 +109,7 @@ export class QueryHandlers {
     CONFIG.queries[`${modulePrefix}.duplicateActor`] = this.handleDuplicateActor.bind(this);
     CONFIG.queries[`${modulePrefix}.manageFlags`] = this.handleManageFlags.bind(this);
     CONFIG.queries[`${modulePrefix}.manageMacros`] = this.handleManageMacros.bind(this);
+    CONFIG.queries[`${modulePrefix}.createItemFolders`] = this.handleCreateItemFolders.bind(this);
     CONFIG.queries[`${modulePrefix}.manageModuleSettings`] =
       this.handleManageModuleSettings.bind(this);
     CONFIG.queries[`${modulePrefix}.applyCutInTemplate`] = this.handleApplyCutInTemplate.bind(this);
@@ -1030,6 +1031,27 @@ export class QueryHandlers {
     } catch (error) {
       throw new Error(
         `Failed to manage flags: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  /**
+   * Create Item folders (names or "Parent/Child" paths). GM-only.
+   */
+  async handleCreateItemFolders(data: { folders: string[] }): Promise<any> {
+    try {
+      // SECURITY: Silent GM validation
+      const gmCheck = this.validateGMAccess();
+      if (!gmCheck.allowed) {
+        return { error: 'Access denied', success: false };
+      }
+
+      this.dataAccess.validateFoundryState();
+
+      return await this.dataAccess.createItemFolders({ folders: data?.folders });
+    } catch (error) {
+      throw new Error(
+        `Failed to create item folders: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
     }
   }
