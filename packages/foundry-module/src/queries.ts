@@ -110,6 +110,8 @@ export class QueryHandlers {
     CONFIG.queries[`${modulePrefix}.manageFlags`] = this.handleManageFlags.bind(this);
     CONFIG.queries[`${modulePrefix}.manageMacros`] = this.handleManageMacros.bind(this);
     CONFIG.queries[`${modulePrefix}.createItemFolders`] = this.handleCreateItemFolders.bind(this);
+    CONFIG.queries[`${modulePrefix}.importCompendiumItems`] =
+      this.handleImportCompendiumItems.bind(this);
     CONFIG.queries[`${modulePrefix}.manageModuleSettings`] =
       this.handleManageModuleSettings.bind(this);
     CONFIG.queries[`${modulePrefix}.applyCutInTemplate`] = this.handleApplyCutInTemplate.bind(this);
@@ -1031,6 +1033,27 @@ export class QueryHandlers {
     } catch (error) {
       throw new Error(
         `Failed to manage flags: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  /**
+   * Copy compendium items into world items. GM-only.
+   */
+  async handleImportCompendiumItems(data: any): Promise<any> {
+    try {
+      // SECURITY: Silent GM validation
+      const gmCheck = this.validateGMAccess();
+      if (!gmCheck.allowed) {
+        return { error: 'Access denied', success: false };
+      }
+
+      this.dataAccess.validateFoundryState();
+
+      return await this.dataAccess.importCompendiumItems({ imports: data?.imports });
+    } catch (error) {
+      throw new Error(
+        `Failed to import compendium items: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
     }
   }

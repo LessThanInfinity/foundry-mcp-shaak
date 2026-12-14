@@ -5214,6 +5214,116 @@ export class FoundryDataAccess {
   }
 
   /**
+   * Copy compendium Items into world Items (optionally into a folder path).
+   * Each import names a compendium item by "id" or exact/near "name", within an
+   * optional "pack" (defaults to searching all Item packs, equipment first).
+   * Ambiguous or missing names are reported, not guessed.
+   */
+  async importCompendiumItems(params: {
+    imports: Array<{ pack?: string; id?: string; name?: string; folder?: string; rename?: string }>;
+  }): Promise<any> {
+    this.validateFoundryState();
+
+    const permissionCheck = permissionManager.checkWritePermission('modifyWorld');
+    if (!permissionCheck.allowed) {
+      throw new Error(`${ERROR_MESSAGES.ACCESS_DENIED}: ${permissionCheck.reason}`);
+    }
+    permissionManager.auditPermissionCheck('modifyWorld', permissionCheck, {
+      action: 'import-compendium-items',
+      count: params.imports?.length,
+    });
+
+    if (!Array.isArray(params.imports) || params.imports.length === 0) {
+      throw new Error('imports array is required and must contain at least one entry');
+    }
+
+    const allPacks: any[] = Array.from((game as any).packs ?? []).filter(
+      (pack: any) => pack.documentName === 'Item'
+    );
+    allPacks.sort((a: any, b: any) => {
+      const rank = (pack: any) => (pack.collection === 'pf2e.equipment-srd' ? 0 : 1);
+      return rank(a) - rank(b);
+    });
+
+    const imported: any[] = [];
+    const problems: any[] = [];
+
+    for (const request of params.imports) {
+      const label = request.id ?? request.name ?? '(unnamed)';
+      try {
+        const packs = request.pack
+          ? allPacks.filter((pack: any) => pack.collection === request.pack)
+          : allPacks;
+        if (packs.length === 0) throw new Error(`pack not found: ${request.pack}`);
+
+        let doc: any = null;
+        if (request.id) {
+          for (const pack of packs) {
+            doc = await pack.getDocument(request.id);
+            if (doc) break;
+          }
+          if (!doc) throw new Error(`no compendium item with id ${request.id}`);
+        } else if (request.name) {
+          const wanted = request.name.trim().toLowerCase();
+          const exact: Array<{ pack: any; entry: any }> = [];
+          const partial: Array<{ pack: any; entry: any }> = [];
+          for (const pack of packs) {
+            for (const entry of pack.index as Iterable<any>) {
+              const lowered = (entry.name ?? '').toLowerCase();
+              if (lowered === wanted) exact.push({ pack, entry });
+              else if (lowered.includes(wanted)) partial.push({ pack, entry });
+            }
+          }
+          const pool = exact.length > 0 ? exact : partial;
+          if (pool.length === 0) throw new Error('no compendium item matched that name');
+          if (pool.length > 1) {
+            problems.push({
+              request: label,
+              error: 'ambiguous',
+              candidates: pool.slice(0, 15).map(({ pack, entry }) => ({
+                pack: pack.collection,
+                id: entry._id,
+                name: entry.name,
+              })),
+            });
+            continue;
+          }
+          doc = await pool[0]!.pack.getDocument(pool[0]!.entry._id);
+        } else {
+          throw new Error('each import needs an "id" or a "name"');
+        }
+
+        const data = doc.toObject();
+        delete data._id;
+        delete data.ownership;
+        delete data.sort;
+        if (request.rename) data.name = request.rename;
+        if (request.folder && request.folder.trim().length > 0) {
+          data.folder = (await this.resolveItemFolder(request.folder)).id;
+        }
+
+        const [created] = await (Item as any).createDocuments([data]);
+        imported.push({
+          request: label,
+          id: created.id,
+          name: created.name,
+          type: created.type,
+          folderName: created.folder?.name ?? null,
+        });
+      } catch (error) {
+        problems.push({ request: label, error: error instanceof Error ? error.message : 'failed' });
+      }
+    }
+
+    this.auditLog(
+      'importCompendiumItems',
+      { requested: params.imports.length, imported: imported.length },
+      problems.length ? 'failure' : 'success'
+    );
+    return { imported, problems };
+  }
+
+  /**
    * Resolve an Item folder by name, id, or a "Parent/Child/Grandchild" path,
    * creating whatever is missing. A plain name (no "/") keeps the original
    * behaviour: match any existing folder by name or id, else create a

@@ -161,6 +161,7 @@ export class CharacterTools {
           '- "list": List world-level Items with optional type/folder/name filters. Returns names and ids only.\n' +
           '- "get": Read one world-level Item in full (description, system data, rules) by itemIdentifier (id or exact name). GM-only.\n' +
           '- "update": Update existing world-level Items by ID. GM-only.\n' +
+          '- "import-compendium": Copy compendium items into world Items from "imports" (each {name or id, optional pack, folder path, rename}). Ambiguous names are returned as candidates, not guessed. GM-only.\n' +
           '- "create-folders": Create Item sidebar folders from "folders", each a name or a nested "Parent/Child/Grandchild" path (missing levels are created). GM-only.\n' +
           '- "add-to-actor": Create and attach Items directly to an existing actor. GM-only.\n' +
           '- "remove-from-actor": Delete Items already on an actor, identified by itemIds and/or itemNames (optionally constrained by type). GM-only.\n' +
@@ -179,6 +180,7 @@ export class CharacterTools {
                 'get',
                 'update',
                 'create-folders',
+                'import-compendium',
                 'add-to-actor',
                 'remove-from-actor',
                 'describe',
@@ -244,6 +246,21 @@ export class CharacterTools {
               type: 'string',
               description:
                 'For "create": folder name/ID or nested "Parent/Child" path to place items in (created if absent). For "list": filter to items inside this folder.',
+            },
+            imports: {
+              type: 'array',
+              description:
+                'Required for "import-compendium". Each entry: { name or id, pack (optional, e.g. "pf2e.equipment-srd"), folder (name/id or "Parent/Child" path), rename (optional) }.',
+              items: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string' },
+                  id: { type: 'string' },
+                  pack: { type: 'string' },
+                  folder: { type: 'string' },
+                  rename: { type: 'string' },
+                },
+              },
             },
             folders: {
               type: 'array',
@@ -584,6 +601,49 @@ export class CharacterTools {
     }
   }
 
+  async handleImportCompendiumItems(args: any): Promise<any> {
+    const coerce = (value: unknown): unknown => {
+      if (typeof value !== 'string') return value;
+      try {
+        return JSON.parse(value);
+      } catch {
+        return value;
+      }
+    };
+
+    const { imports } = z
+      .object({
+        imports: z.preprocess(
+          coerce,
+          z
+            .array(
+              z.object({
+                name: z.string().min(1).optional(),
+                id: z.string().min(1).optional(),
+                pack: z.string().min(1).optional(),
+                folder: z.string().optional(),
+                rename: z.string().optional(),
+              })
+            )
+            .min(1, 'At least one import is required')
+        ),
+      })
+      .parse(args);
+
+    this.logger.info('Importing compendium items', { count: imports.length });
+
+    try {
+      return await this.foundryClient.query('foundry-mcp-bridge.importCompendiumItems', {
+        imports,
+      });
+    } catch (error) {
+      this.logger.error('Failed to import compendium items', error);
+      throw new Error(
+        `Failed to import compendium items: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
   async handleCreateItemFolders(args: any): Promise<any> {
     // Some MCP clients keep an older tool definition and send unknown array
     // params as a JSON string, so accept that (or a newline-separated list).
@@ -764,6 +824,7 @@ export class CharacterTools {
           'get',
           'update',
           'create-folders',
+          'import-compendium',
           'add-to-actor',
           'remove-from-actor',
           'describe',
@@ -782,6 +843,8 @@ export class CharacterTools {
         return this.handleUpdateWorldItems(args);
       case 'create-folders':
         return this.handleCreateItemFolders(args);
+      case 'import-compendium':
+        return this.handleImportCompendiumItems(args);
       case 'add-to-actor':
         return this.handleAddActorItems(args);
       case 'remove-from-actor':
