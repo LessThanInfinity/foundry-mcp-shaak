@@ -65,6 +65,8 @@ export function exportDocuments(input: {
 
   return {
     worldId: (game as any).world.id as string,
+    // Tells copies of one world apart (local test server vs. hosted).
+    server: (globalThis as any).location.origin as string,
     documents: Array.from(selected.values()).map(d => ({
       id: d.id as string,
       name: d.name as string,

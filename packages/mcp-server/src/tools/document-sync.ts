@@ -17,12 +17,19 @@ export interface DocumentSyncToolsOptions {
 type Kind = 'Actor' | 'Item';
 
 interface SyncFile {
-  foundry: { kind: Kind; worldId?: string; folder?: string | null; baseHash?: string };
+  foundry: {
+    kind: Kind;
+    worldId?: string;
+    folder?: string | null;
+    /** Last synced state per Foundry server, so local and hosted copies stay separate. */
+    synced?: Record<string, string>;
+  };
   document: Json;
 }
 
 interface Live {
   worldId: string;
+  server: string;
   documents: Array<{ id: string; name: string; folder: string | null; data: Json }>;
 }
 
@@ -82,23 +89,28 @@ async function readSyncFile(file: string): Promise<SyncFile | null> {
   return (kind === 'Actor' || kind === 'Item') && parsed.document ? parsed : null;
 }
 
+function saveSyncFile(file: string, content: SyncFile): Promise<void> {
+  return fs.writeFile(file, `${JSON.stringify(content, null, 2)}\n`, 'utf8');
+}
+
+/** Write the live document to disk, keeping what is known about other servers. */
 async function writeSyncFile(
   file: string,
   kind: Kind,
-  worldId: string,
-  live: Live['documents'][number]
+  { worldId, server, documents }: Live,
+  synced: Record<string, string> = {}
 ): Promise<void> {
-  const content: SyncFile = {
+  const live = documents[0]!;
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await saveSyncFile(file, {
     foundry: {
       kind,
       worldId,
       folder: live.folder,
-      baseHash: hashDocument(live.data, live.folder),
+      synced: { ...synced, [server]: hashDocument(live.data, live.folder) },
     },
     document: normalize(live.data),
-  };
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  await fs.writeFile(file, `${JSON.stringify(content, null, 2)}\n`, 'utf8');
+  });
 }
 
 const fileName = (name: string, id: string) =>
@@ -148,7 +160,10 @@ export class DocumentSyncTools {
           'run with "dryRun": true first and show the changes. Only changed fields are sent. ' +
           'Embedded items and effects are matched by _id: ones without a match are added, ones ' +
           'missing from the file are DELETED. Documents themselves are never deleted. A ' +
-          'document that changed in Foundry since its pull is refused unless "force" is true.\n' +
+          'document that changed in Foundry since its last sync is refused unless "force" is ' +
+          'true. Sync state is kept per server, so one file can go to a local test copy and ' +
+          'then the hosted game; the response names the server. Pull from the hosted game ' +
+          'first so it has a baseline.\n' +
           'New document: {"foundry":{"kind":"Actor","folder":"a/b"},"document":{"name":..,' +
           '"type":"npc","system":{..},"items":[..]}} without _id. An entry such as ' +
           '{"_compendium":"Compendium.pf2e.equipment-srd.Item.<id>","system":{..}} copies that ' +
@@ -184,13 +199,15 @@ export class DocumentSyncTools {
     return result;
   }
 
-  private exportDocuments(data: {
+  private async exportDocuments(data: {
     kind: Kind;
     identifiers?: string[];
     folder?: string;
     idsOnly?: boolean;
   }): Promise<Live> {
-    return this.query('exportDocuments', data);
+    const live: Live = await this.query('exportDocuments', data);
+    if (!live.server) throw new Error('Update the Foundry MCP Bridge module on this server');
+    return live;
   }
 
   async handlePullDocuments(args: unknown) {
@@ -218,19 +235,24 @@ export class DocumentSyncTools {
     // One document per query keeps large pulls inside the message and time limits.
     for (const { id, name } of list.documents) {
       const local = existing.get(id);
+      const live = await this.exportDocuments({ kind, identifiers: [id] });
+      const current = live.documents[0]!;
       if (local && !overwrite) {
-        const { baseHash, folder: localFolder = null } = local.content.foundry;
-        if (hashDocument(local.content.document, localFolder) !== baseHash) {
-          skipped.push(`${local.file}: has unpushed local edits`);
+        const { synced, folder: localFolder = null } = local.content.foundry;
+        const localHash = hashDocument(local.content.document, localFolder);
+        if (
+          localHash !== synced?.[live.server] &&
+          localHash !== hashDocument(current.data, current.folder)
+        ) {
+          skipped.push(`${local.file}: has edits that are not on ${live.server}`);
           continue;
         }
       }
-      const live = await this.exportDocuments({ kind, identifiers: [id] });
       const file = local?.file ?? path.join(root, `${kind.toLowerCase()}s`, fileName(name, id));
-      await writeSyncFile(file, kind, live.worldId, live.documents[0]);
+      await writeSyncFile(file, kind, live, local?.content.foundry.synced);
       written.push(file);
     }
-    return { pulled: written.length, files: written, skipped };
+    return { server: list.server, pulled: written.length, files: written, skipped };
   }
 
   async handlePushDocuments(args: unknown) {
@@ -256,7 +278,8 @@ export class DocumentSyncTools {
     }
     // Unchanged files are only counted, so pushing a whole directory stays readable.
     const unchanged = results.filter(r => r.status === 'unchanged').length;
-    return { dryRun, unchanged, results: results.filter(r => r.status !== 'unchanged') };
+    const { server } = await this.exportDocuments({ kind: 'Actor' });
+    return { server, dryRun, unchanged, results: results.filter(r => r.status !== 'unchanged') };
   }
 
   private async pushOne(
@@ -265,9 +288,11 @@ export class DocumentSyncTools {
     dryRun: boolean,
     force: boolean
   ): Promise<Json> {
-    const { kind, baseHash } = foundry;
+    const { kind, synced } = foundry;
     const id: string | undefined = document._id;
     const found = await this.exportDocuments({ kind });
+    const { server } = found;
+    const baseHash = synced?.[server];
     if (foundry.worldId && foundry.worldId !== found.worldId && !force) {
       return {
         status: 'conflict',
@@ -286,7 +311,7 @@ export class DocumentSyncTools {
 
     if (!live) {
       if (baseHash && !force) {
-        return { status: 'conflict', reason: 'Deleted in Foundry since the pull' };
+        return { status: 'conflict', reason: `Deleted on ${server} since the last sync` };
       }
       if (!document._compendium && !(document.name && document.type)) {
         throw new Error('New documents need name and type, or _compendium');
@@ -297,27 +322,42 @@ export class DocumentSyncTools {
         create: document,
         ...(foundry.folder !== undefined ? { folder: foundry.folder } : {}),
       });
-      await this.refresh(file, kind, newId);
+      await this.refresh(file, kind, newId, synced);
       return { status: 'created', name: document.name, id: newId };
     }
 
     const wantFolder = foundry.folder === undefined ? live.folder : foundry.folder;
+    const liveHash = hashDocument(live.data, live.folder);
+    // Already identical (e.g. a fresh copy of the world): just remember that.
+    const matches = async (): Promise<Json> => {
+      if (!dryRun && baseHash !== liveHash) {
+        await saveSyncFile(file, {
+          foundry: { ...foundry, synced: { ...synced, [server]: liveHash } },
+          document,
+        });
+      }
+      return { status: 'unchanged' };
+    };
+    if (hashDocument(document, wantFolder) === liveHash) return matches();
     if (!force && hashDocument(document, wantFolder) === baseHash) {
       return { status: 'unchanged' };
     }
     const { patch, changes } = diffDocuments(live.data, document);
     const moved = wantFolder !== live.folder;
     if (moved) changes.push(`folder: ${live.folder ?? '(root)'} -> ${wantFolder ?? '(root)'}`);
-    if (!changes.length) return { status: 'unchanged' };
+    if (!changes.length) return matches();
 
     const name = document.name ?? live.name;
-    if (hashDocument(live.data, live.folder) !== baseHash && !force) {
+    if (liveHash !== baseHash && !force) {
       return {
         status: 'conflict',
         name,
         reason:
-          'Changed in Foundry since the pull. Pull again with "overwrite" (and re-apply your ' +
-          'edits from git), or push with "force" to make Foundry match the file.',
+          (baseHash
+            ? `Changed on ${server} since the last sync.`
+            : `Never synced with ${server}, and it differs from the file.`) +
+          ' Check "wouldChange", then push with "force" to make it match the file, or pull ' +
+          'with "overwrite" and re-apply your edits from git.',
         wouldChange: changes,
       };
     }
@@ -345,20 +385,21 @@ export class DocumentSyncTools {
 
     if (notApplied.length) {
       // Keep the file's edits, but rebase it so a corrected retry is not a conflict.
-      const rebased = { ...foundry, baseHash: hashDocument(after.data, after.folder) };
-      await fs.writeFile(
-        file,
-        `${JSON.stringify({ foundry: rebased, document }, null, 2)}\n`,
-        'utf8'
-      );
+      const rebased = { ...synced, [server]: hashDocument(after.data, after.folder) };
+      await saveSyncFile(file, { foundry: { ...foundry, synced: rebased }, document });
       return { status: 'partial', name, changes, notApplied };
     }
-    await writeSyncFile(file, kind, found.worldId, after);
+    await writeSyncFile(file, kind, { ...found, documents: [after] }, synced);
     return { status: 'updated', name, changes };
   }
 
-  private async refresh(file: string, kind: Kind, id: string): Promise<void> {
+  private async refresh(
+    file: string,
+    kind: Kind,
+    id: string,
+    synced?: Record<string, string>
+  ): Promise<void> {
     const live = await this.exportDocuments({ kind, identifiers: [id] });
-    await writeSyncFile(file, kind, live.worldId, live.documents[0]);
+    await writeSyncFile(file, kind, live, synced);
   }
 }

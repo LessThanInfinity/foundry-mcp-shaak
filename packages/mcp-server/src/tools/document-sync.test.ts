@@ -66,11 +66,13 @@ describe('DocumentSyncTools', () => {
   let actors: Map<string, any>;
   let applied: any[];
   let tools: DocumentSyncTools;
+  let server: string;
 
   beforeEach(async () => {
     dir = await mkdtemp(path.join(os.tmpdir(), 'sync-'));
     actors = new Map([['actor1', goblin()]]);
     applied = [];
+    server = 'https://hosted';
     const foundryClient = {
       query: async (method: string, data: any) => {
         if (method.endsWith('applyDocument')) {
@@ -87,6 +89,7 @@ describe('DocumentSyncTools', () => {
         if (missing) throw new Error(`Actor not found: ${missing}`);
         return {
           worldId: 'world',
+          server,
           documents: ids.map(id => ({
             id,
             name: actors.get(id).name,
@@ -140,6 +143,47 @@ describe('DocumentSyncTools', () => {
     await edit(c => (c.document.system.level = 3));
     expect(await pull()).toMatchObject({ pulled: 0 });
     expect(await pull({ overwrite: true })).toMatchObject({ pulled: 1 });
+  });
+
+  it('promotes a file tested on a local copy to the hosted game', async () => {
+    const hosted = actors;
+    const local = new Map([['actor1', goblin()]]);
+    const use = (name: 'hosted' | 'local') => {
+      server = `https://${name}`;
+      actors = name === 'local' ? local : hosted;
+    };
+    await pull();
+    await edit(c => (c.document.system.level = 3));
+
+    use('local');
+    expect((await push({ force: true })).results[0]).toMatchObject({ status: 'updated' });
+
+    use('hosted');
+    expect(await push()).toMatchObject({
+      server: 'https://hosted',
+      results: [{ status: 'updated' }],
+    });
+    expect(hosted.get('actor1')!.system.level).toBe(3);
+  });
+
+  it('accepts an identical copy without force, then pushes edits to it', async () => {
+    await pull();
+    server = 'https://local';
+    expect(await push()).toMatchObject({ unchanged: 1 });
+    await edit(c => (c.document.system.level = 3));
+    expect((await push()).results[0]).toMatchObject({ status: 'updated' });
+  });
+
+  it('does not pull the hosted version over edits only pushed locally', async () => {
+    await pull();
+    await edit(c => (c.document.system.level = 3));
+    const hosted = actors;
+    server = 'https://local';
+    actors = new Map([['actor1', goblin()]]);
+    await push({ force: true });
+    server = 'https://hosted';
+    actors = hosted;
+    expect(await pull()).toMatchObject({ pulled: 0 });
   });
 
   it('reports edits Foundry did not accept and keeps the file', async () => {

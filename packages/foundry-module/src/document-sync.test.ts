@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { applyDocument } from './document-sync.js';
+import { applyDocument, exportDocuments } from './document-sync.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -40,5 +40,13 @@ describe('applyDocument', () => {
     const [, created] = actor.createEmbeddedDocuments.mock.calls[0];
     expect(created[0]).toMatchObject({ name: 'Fine Sword', type: 'weapon' });
     expect(created[0]._id).toBeUndefined();
+  });
+});
+
+describe('exportDocuments', () => {
+  it('reports which server the documents came from', () => {
+    vi.stubGlobal('game', { actors: new Map(), world: { id: 'w' } });
+    vi.stubGlobal('location', { origin: 'http://localhost:30000' });
+    expect(exportDocuments({ kind: 'Actor' }).server).toBe('http://localhost:30000');
   });
 });
