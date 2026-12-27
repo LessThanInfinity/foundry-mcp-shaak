@@ -2,6 +2,8 @@ import { MODULE_ID } from './constants.js';
 import { FoundryDataAccess } from './data-access.js';
 import { ComfyUIManager } from './comfyui-manager.js';
 import { guardQueryHandler } from './query-guard.js';
+import { permissionManager } from './permissions.js';
+import { applyDocument, exportDocuments, type ApplyDocumentInput } from './document-sync.js';
 
 export class QueryHandlers {
   public dataAccess: FoundryDataAccess;
@@ -152,6 +154,8 @@ export class QueryHandlers {
     CONFIG.queries[`${modulePrefix}.getSystemSchema`] = this.handleGetSystemSchema.bind(this);
 
     // Generic actor CRUD (any system, any type)
+    CONFIG.queries[`${modulePrefix}.exportDocuments`] = this.handleExportDocuments.bind(this);
+    CONFIG.queries[`${modulePrefix}.applyDocument`] = this.handleApplyDocument.bind(this);
     CONFIG.queries[`${modulePrefix}.createActors`] = this.handleCreateActors.bind(this);
     CONFIG.queries[`${modulePrefix}.updateActors`] = this.handleUpdateActors.bind(this);
     CONFIG.queries[`${modulePrefix}.deleteActors`] = this.handleDeleteActors.bind(this);
@@ -2459,6 +2463,22 @@ export class QueryHandlers {
       throw new Error('updates array is required');
     }
     return this.dataAccess.updateActors(data.updates);
+  }
+
+  private async handleExportDocuments(data: Parameters<typeof exportDocuments>[0]): Promise<any> {
+    const gmCheck = this.validateGMAccess();
+    if (!gmCheck.allowed) return { error: 'Access denied', success: false };
+    this.dataAccess.validateFoundryState();
+    return exportDocuments(data);
+  }
+
+  private async handleApplyDocument(data: ApplyDocumentInput): Promise<any> {
+    const gmCheck = this.validateGMAccess();
+    if (!gmCheck.allowed) return { error: 'Access denied', success: false };
+    this.dataAccess.validateFoundryState();
+    const permission = permissionManager.checkWritePermission('modifyWorld');
+    if (!permission.allowed) return { error: permission.reason, success: false };
+    return applyDocument(data);
   }
 
   private async handleDeleteActors(data: { ids: string[] }): Promise<any> {

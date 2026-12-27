@@ -40,6 +40,7 @@ import { WFRP4eAddItemsTools } from './tools/wfrp4e/add-items.js';
 import { PF2eCreateShopTools } from './tools/pf2e/create-shop.js';
 import { ModuleDataTools } from './tools/module-data.js';
 import { DuplicateActorTools } from './tools/duplicate-actor.js';
+import { DocumentSyncTools } from './tools/document-sync.js';
 import { CutInTools } from './tools/cut-ins.js';
 import { WorldSelectionTools } from './tools/world-selection.js';
 
@@ -1404,6 +1405,7 @@ async function startBackend(): Promise<void> {
 
   const moduleDataTools = new ModuleDataTools({ foundryClient, logger });
   const duplicateActorTools = new DuplicateActorTools({ foundryClient, logger });
+  const documentSyncTools = new DocumentSyncTools({ foundryClient, logger });
   const cutInTools = new CutInTools({ foundryClient, logger });
   const worldSelectionTools = new WorldSelectionTools({ foundryClient, logger });
 
@@ -1641,6 +1643,7 @@ async function startBackend(): Promise<void> {
     ...cutInTools.getToolDefinitions(),
     ...worldSelectionTools.getToolDefinitions(),
     ...duplicateActorTools.getToolDefinitions(),
+    ...documentSyncTools.getToolDefinitions(),
 
     ...tokenManipulationTools.getToolDefinitions(),
 
@@ -1785,6 +1788,16 @@ async function startBackend(): Promise<void> {
 
       case 'search-character-items':
         result = await characterTools.handleSearchCharacterItems(args);
+
+        break;
+
+      case 'pull-documents':
+        result = await documentSyncTools.handlePullDocuments(args);
+
+        break;
+
+      case 'push-documents':
+        result = await documentSyncTools.handlePushDocuments(args);
 
         break;
 
